@@ -1,10 +1,26 @@
 import React, { useState } from 'react';
-import { Upload, Download, RotateCcw, Save, ArrowLeft, Music, Lock, Image as ImageIcon } from 'lucide-react';
+import { Upload, Download, RotateCcw, Save, ArrowLeft, Music, Lock, Image as ImageIcon, Rocket } from 'lucide-react';
 import { fileToDataUrl, mergeWithDefaults } from '../utils/configStore';
+
+const GH_TOKEN_KEY = 'bday_admin_gh_pat';
+const GH_REPO_KEY = 'bday_admin_gh_repo';
+
+function utf8ToBase64(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
 
 export default function AdminPanel({ currentConfig, onSave, onReset, onClose }) {
   const [draft, setDraft] = useState(() => JSON.parse(JSON.stringify(mergeWithDefaults(currentConfig))));
   const [saving, setSaving] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [ghRepo, setGhRepo] = useState(() => localStorage.getItem(GH_REPO_KEY) || 'yashhaibatpure5/bday');
+  const [ghToken, setGhToken] = useState(() => localStorage.getItem(GH_TOKEN_KEY) || '');
+  const [publishStatus, setPublishStatus] = useState('');
   const [toast, setToast] = useState('');
 
   const showNotice = (msg) => {
@@ -61,6 +77,63 @@ export default function AdminPanel({ currentConfig, onSave, onReset, onClose }) 
     a.click();
     URL.revokeObjectURL(url);
     showNotice('Downloaded config.js! 📦');
+  };
+
+  const handlePublishToGitHub = async () => {
+    if (!/^\d{8}$/.test(draft.giftPassword)) {
+      showNotice('PIN must be exactly 8 numeric digits!');
+      return;
+    }
+    const cleanRepo = ghRepo.trim();
+    const cleanToken = ghToken.trim();
+    if (!cleanRepo || !cleanToken) {
+      setPublishStatus('Please enter both GitHub Repo (owner/repo) and your GitHub Token.');
+      return;
+    }
+    localStorage.setItem(GH_REPO_KEY, cleanRepo);
+    localStorage.setItem(GH_TOKEN_KEY, cleanToken);
+    setPublishing(true);
+    setPublishStatus('Publishing src/config.js to GitHub...');
+
+    try {
+      await onSave(draft);
+      const apiUrl = `https://api.github.com/repos/${cleanRepo}/contents/src/config.js`;
+      const headers = {
+        Authorization: `Bearer ${cleanToken}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+      };
+
+      const getRes = await fetch(`${apiUrl}?ref=main`, { headers });
+      if (!getRes.ok) {
+        throw new Error(`Could not read src/config.js (${getRes.status}). Check repo name & token permissions.`);
+      }
+      const fileData = await getRes.json();
+      const newContent = `// Published from Admin Studio\nexport const BIRTHDAY_CONFIG = ${JSON.stringify(draft, null, 2)};\n`;
+
+      const putRes = await fetch(apiUrl, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          message: 'Update birthday photos, song & PIN from Admin Studio',
+          content: utf8ToBase64(newContent),
+          sha: fileData.sha,
+          branch: 'main',
+        }),
+      });
+
+      if (!putRes.ok) {
+        const errBody = await putRes.json().catch(() => ({}));
+        throw new Error(errBody.message || `GitHub update failed (${putRes.status})`);
+      }
+
+      setPublishStatus('Published! Every device will see your updates in ~45 seconds 🎉');
+      showNotice('Published live to GitHub! 🚀');
+    } catch (err) {
+      setPublishStatus(`Error: ${err.message}`);
+    } finally {
+      setPublishing(false);
+    }
   };
 
   const handleReset = async () => {
@@ -322,6 +395,53 @@ export default function AdminPanel({ currentConfig, onSave, onReset, onClose }) 
                 </label>
               </div>
             ))}
+          </div>
+        </div>
+
+        {/* 5. Publish Live to All Devices (GitHub Sync) */}
+        <div className="bg-gradient-to-br from-[#ffd6e7]/40 via-white to-[#f3e8ff]/50 rounded-3xl border-2 border-[#ff8fab] p-6 shadow-sm space-y-3">
+          <div className="flex items-center gap-2 font-display font-bold text-xl">
+            <Rocket className="w-5 h-5 text-[#e63973]" />
+            <span>Publish Live to All Devices 🚀</span>
+          </div>
+          <p className="text-xs text-[#5d4a66]">
+            Saving locally only updates this browser. Enter a GitHub Token (with <b>repo</b> / <b>Contents: Read &amp; Write</b> permission) once to publish your updated photos &amp; PIN live to GitHub for every phone!
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-[#5d4a66] mb-1">GitHub Repo (owner/repo)</label>
+              <input
+                type="text"
+                value={ghRepo}
+                onChange={(e) => setGhRepo(e.target.value)}
+                placeholder="yashhaibatpure5/bday"
+                className="w-full px-3.5 py-2 rounded-xl border border-[#ffd6e7] bg-white text-xs font-semibold"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#5d4a66] mb-1">GitHub Token (stored only in your browser)</label>
+              <input
+                type="password"
+                value={ghToken}
+                onChange={(e) => setGhToken(e.target.value)}
+                placeholder="ghp_xxxxxxxxxxxx or github_pat_xxxx"
+                className="w-full px-3.5 py-2 rounded-xl border border-[#ffd6e7] bg-white text-xs"
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="button"
+              disabled={publishing}
+              onClick={handlePublishToGitHub}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#1f1b24] text-white text-xs font-bold shadow-md hover:bg-[#ff4d8d] transition-colors cursor-pointer"
+            >
+              <Rocket className="w-4 h-4" />
+              <span>{publishing ? 'Publishing...' : 'Publish Live to All Devices 🚀'}</span>
+            </button>
+            {publishStatus && (
+              <span className="text-xs font-bold text-[#5d4a66]">{publishStatus}</span>
+            )}
           </div>
         </div>
 
