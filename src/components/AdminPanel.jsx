@@ -79,6 +79,33 @@ export default function AdminPanel({ currentConfig, onSave, onReset, onClose }) 
     showNotice('Downloaded config.js! 📦');
   };
 
+  const upsertGitHubFile = async (cleanRepo, headers, path, contentText, message) => {
+    const apiUrl = `https://api.github.com/repos/${cleanRepo}/contents/${path}`;
+    let sha;
+    const getRes = await fetch(`${apiUrl}?ref=main`, { headers });
+    if (getRes.ok) {
+      const data = await getRes.json();
+      sha = data.sha;
+    } else if (getRes.status !== 404) {
+      throw new Error(`Could not read ${path} (${getRes.status}). Check repo name & token permissions.`);
+    }
+
+    const putRes = await fetch(apiUrl, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({
+        message,
+        content: utf8ToBase64(contentText),
+        ...(sha ? { sha } : {}),
+        branch: 'main',
+      }),
+    });
+    if (!putRes.ok) {
+      const errBody = await putRes.json().catch(() => ({}));
+      throw new Error(errBody.message || `GitHub update failed for ${path} (${putRes.status})`);
+    }
+  };
+
   const handlePublishToGitHub = async () => {
     if (!/^\d{8}$/.test(draft.giftPassword)) {
       showNotice('PIN must be exactly 8 numeric digits!');
@@ -93,42 +120,39 @@ export default function AdminPanel({ currentConfig, onSave, onReset, onClose }) 
     localStorage.setItem(GH_REPO_KEY, cleanRepo);
     localStorage.setItem(GH_TOKEN_KEY, cleanToken);
     setPublishing(true);
-    setPublishStatus('Publishing src/config.js to GitHub...');
+    setPublishStatus('Publishing live-config.json & src/config.js to GitHub...');
 
     try {
-      await onSave(draft);
-      const apiUrl = `https://api.github.com/repos/${cleanRepo}/contents/src/config.js`;
+      const publishedDraft = { ...draft, publishedAt: Date.now() };
+      setDraft(publishedDraft);
+      await onSave(publishedDraft);
+
       const headers = {
         Authorization: `Bearer ${cleanToken}`,
         Accept: 'application/vnd.github+json',
         'Content-Type': 'application/json',
       };
 
-      const getRes = await fetch(`${apiUrl}?ref=main`, { headers });
-      if (!getRes.ok) {
-        throw new Error(`Could not read src/config.js (${getRes.status}). Check repo name & token permissions.`);
-      }
-      const fileData = await getRes.json();
-      const newContent = `// Published from Admin Studio\nexport const BIRTHDAY_CONFIG = ${JSON.stringify(draft, null, 2)};\n`;
+      const jsonText = JSON.stringify(publishedDraft, null, 2);
+      const jsText = `// Published from Admin Studio\nexport const BIRTHDAY_CONFIG = ${jsonText};\n`;
 
-      const putRes = await fetch(apiUrl, {
-        method: 'PUT',
+      await upsertGitHubFile(
+        cleanRepo,
         headers,
-        body: JSON.stringify({
-          message: 'Update birthday photos, song & PIN from Admin Studio',
-          content: utf8ToBase64(newContent),
-          sha: fileData.sha,
-          branch: 'main',
-        }),
-      });
-
-      if (!putRes.ok) {
-        const errBody = await putRes.json().catch(() => ({}));
-        throw new Error(errBody.message || `GitHub update failed (${putRes.status})`);
-      }
+        'public/live-config.json',
+        jsonText,
+        'Publish live birthday config from Admin Studio'
+      );
+      await upsertGitHubFile(
+        cleanRepo,
+        headers,
+        'src/config.js',
+        jsText,
+        'Update birthday photos, song & PIN from Admin Studio'
+      );
 
       setPublishStatus('Published! Every device will see your updates in ~45 seconds 🎉');
-      showNotice('Published live to GitHub! 🚀');
+      showNotice('Published live to all devices! 🚀');
     } catch (err) {
       setPublishStatus(`Error: ${err.message}`);
     } finally {
@@ -146,31 +170,36 @@ export default function AdminPanel({ currentConfig, onSave, onReset, onClose }) 
     <div className="min-h-screen bg-[#fffaf7] text-[#1f1b24] py-8 px-4">
       <div className="max-w-4xl mx-auto space-y-6">
         {/* Header */}
-        <div className="bg-white rounded-3xl border-2 border-[#ffd6e7] shadow-lg p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <span className="text-xs font-extrabold uppercase tracking-wider text-[#e63973]">
-              Admin Studio ⚙️
-            </span>
-            <h1 className="font-display font-bold text-2xl sm:text-3xl text-[#1f1b24]">
-              Edit Photos, Song &amp; 8-Digit PIN
-            </h1>
+        <div className="bg-white rounded-3xl border-2 border-[#ffd6e7] shadow-lg p-5 sm:p-6 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <span className="text-xs font-extrabold uppercase tracking-wider text-[#e63973]">
+                Admin Studio ⚙️
+              </span>
+              <h1 className="font-display font-bold text-2xl sm:text-3xl text-[#1f1b24]">
+                Edit Photos, Song &amp; 8-Digit PIN
+              </h1>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#f3e8ff] text-[#1f1b24] text-xs font-bold hover:bg-[#c8b6ff]/50 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" /> Back to Site
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleSave(true)}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-[#ff4d8d] text-white text-xs font-bold shadow-md hover:scale-105 transition-transform cursor-pointer"
+              >
+                <Save className="w-4 h-4" /> {saving ? 'Saving...' : 'Save This Device'}
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#f3e8ff] text-[#1f1b24] text-xs font-bold hover:bg-[#c8b6ff]/50 cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4" /> Back to Site
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleSave(true)}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-[#ff4d8d] text-white text-xs font-bold shadow-md hover:scale-105 transition-transform cursor-pointer"
-            >
-              <Save className="w-4 h-4" /> {saving ? 'Saving...' : 'Save & Preview'}
-            </button>
+          <div className="rounded-2xl bg-[#fff5f8] border border-[#ffd6e7] px-4 py-2.5 text-xs text-[#5d4a66]">
+            <b>Tip:</b> <b>Save This Device</b> only updates this browser. To update <b>mobile &amp; all other devices</b>, use <b>Publish Live to All Devices 🚀</b> at the bottom!
           </div>
         </div>
 

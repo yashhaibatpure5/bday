@@ -47,19 +47,55 @@ export function mergeWithDefaults(saved) {
   };
 }
 
+async function fetchLiveConfig() {
+  try {
+    const res = await fetch(`./live-config.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json && typeof json === 'object' ? json : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function loadRuntimeConfig() {
+  let localSaved = null;
   try {
     const db = await openDB();
-    return await new Promise((resolve) => {
+    localSaved = await new Promise((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const getReq = store.get(KEY_NAME);
-      getReq.onsuccess = () => resolve(mergeWithDefaults(getReq.result));
-      getReq.onerror = () => resolve(BIRTHDAY_CONFIG);
+      getReq.onsuccess = () => resolve(getReq.result || null);
+      getReq.onerror = () => resolve(null);
     });
   } catch {
-    return BIRTHDAY_CONFIG;
+    localSaved = null;
   }
+
+  const liveJson = await fetchLiveConfig();
+  const bundledTime = BIRTHDAY_CONFIG.publishedAt || 0;
+  const liveTime = liveJson?.publishedAt || 0;
+  const localTime = localSaved?.publishedAt || 0;
+
+  // Use whichever remote source is newest (live-config.json or bundled config.js)
+  const remoteConfig = liveTime >= bundledTime && liveJson ? liveJson : BIRTHDAY_CONFIG;
+  const remoteTime = Math.max(liveTime, bundledTime);
+
+  // If remote publishedAt is newer than this browser's local IndexedDB, override stale cache!
+  if (remoteTime > localTime) {
+    const mergedRemote = mergeWithDefaults(remoteConfig);
+    try {
+      await saveRuntimeConfig(mergedRemote);
+    } catch {}
+    return mergedRemote;
+  }
+
+  if (localSaved) {
+    return mergeWithDefaults(localSaved);
+  }
+
+  return mergeWithDefaults(remoteConfig);
 }
 
 export async function saveRuntimeConfig(config) {

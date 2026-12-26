@@ -3,6 +3,9 @@
 // ============================================================================
 
 export const BIRTHDAY_CONFIG = {
+  // Sync timestamp (auto-updated when publishing live)
+  publishedAt: 0,
+
   // 0. 8-Digit Numeric-Only Gift Box Password Lock
   giftPassword: '28122004',
   giftPasswordHint: 'Enter the 8-digit special passcode ✨',
