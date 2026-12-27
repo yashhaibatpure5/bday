@@ -1,6 +1,6 @@
 // Published from Admin Studio
 export const BIRTHDAY_CONFIG = {
-  "publishedAt": 1798388502042,
+  "publishedAt": 1798388596710,
   "giftPassword": "28122004",
   "giftPasswordHint": "Enter Your Birth Date ",
   "cousinName": "Mayu💖",
